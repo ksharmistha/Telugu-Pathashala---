@@ -1,108 +1,99 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
+import streamlit as st
 import requests
 
-# ------------------------
-# App Initialization
-# ------------------------
-app = FastAPI(title="Telugu Pathashala Backend")
+# Swecha API base URL
+BASE_URL = "https://corpus.swecha.org/api/v1/auth/login"
 
-# ------------------------
-# API URLs 
-# ------------------------
-SWECHA_BASE_URL = "https://api.corpus.swecha.org/docs/api/v1/auth"   # Replace with real Swecha API
-SWECHA_LOGIN_URL = "https://api.corpus.swecha.org/login"
-SWECHA_SEND_OTP_URL = "https://api.corpus.swecha.org/login/send-otp"
-SWECHA_VERIFY_OTP_URL = "https://api.corpus.swecha.org/login/verify-otp"
-SWECHA_RESEND_OTP_URL = "https://api.corpus.swecha.org/docs/login/resend-otp"
+# Session state for authentication
+if "is_authenticated" not in st.session_state:
+    st.session_state.is_authenticated = False
+if "token" not in st.session_state:
+    st.session_state.token = None
 
-# Hugging Face English → Telugu Translation API
-TRANSLATE_URL = "https://api-inference.huggingface.co/models/Helsinki-NLP/opus-mt-en-te"
-HF_API_KEY = "YOUR_HF_API_KEY"  # Put your Hugging Face API key here
-HEADERS = {"Authorization": f"Bearer {HF_API_KEY}"}
+st.title("🔐 Swecha Telugu Pathashala Login")
 
-# ------------------------
-# Request Models
-# ------------------------
-class LoginRequest(BaseModel):
-    username: str
-    password: str
+# If not logged in → show login form
+if not st.session_state.is_authenticated:
+    login_method = st.radio("Choose login method:", ["Password Login", "OTP Login"])
 
-class OTPRequest(BaseModel):
-    phone: str
+    if login_method == "Password Login":
+        username = st.text_input("📛 Username or Phone Number")
+        password = st.text_input("🔑 Password", type="password")
 
-class VerifyOTPRequest(BaseModel):
-    phone: str
-    otp: str
+        if st.button("Login"):
+            try:
+                response = requests.post(
+                    f"{BASE_URL}",
+                    json={"username": username, "password": password},
+                    timeout=10
+                )
+                data = response.json()
+                if response.status_code == 200 and "token" in data:
+                    st.session_state.is_authenticated = True
+                    st.session_state.token = data["token"]
+                    st.success("✅ Login successful!")
+                else:
+                    st.error(f"❌ {data.get('message', 'Login failed')}")
+            except Exception as e:
+                st.error(f"⚠️ Error: {e}")
 
-class TranslateRequest(BaseModel):
-    text: str
+    elif login_method == "OTP Login":
+        phone = st.text_input("📱 Phone Number")
 
-# ------------------------
-# Real Login (Swecha API)
-# ------------------------
-@app.post("/login")
-def login_user(request: LoginRequest):
-    try:
-        response = requests.post(
-            SWECHA_LOGIN_URL,
-            json={"username": request.username, "password": request.password}
-        )
-        return response.json()
-    except Exception as e:
-        return {"error": str(e)}
+        if st.button("Send OTP"):
+            try:
+                response = requests.post(
+                    f"{BASE_URL}/send-otp",
+                    json={"phone": phone},
+                    timeout=10
+                )
+                data = response.json()
+                if response.status_code == 200:
+                    st.success("📩 OTP sent successfully!")
+                    otp = st.text_input("🔢 Enter OTP")
 
-# ------------------------
-# Dummy Login (For Testing)
-# ------------------------
-@app.post("/login-test")
-def login_user_test(request: LoginRequest):
-    if request.username == "testuser" and request.password == "test123":
-        return {"status": "success", "token": "dummy-token-123"}
-    else:
-        return {"status": "error", "message": "Invalid credentials"}
+                    if st.button("Verify OTP"):
+                        verify = requests.post(
+                            f"{BASE_URL}/verify-otp",
+                            json={"phone": phone, "otp": otp},
+                            timeout=10
+                        )
+                        vdata = verify.json()
+                        if verify.status_code == 200 and "token" in vdata:
+                            st.session_state.is_authenticated = True
+                            st.session_state.token = vdata["token"]
+                            st.success("✅ OTP verified, logged in!")
+                        else:
+                            st.error("❌ Invalid OTP")
+                else:
+                    st.error("❌ Failed to send OTP")
+            except Exception as e:
+                st.error(f"⚠️ Error: {e}")
 
-# ------------------------
-# OTP APIs
-# ------------------------
-@app.post("/send-otp")
-def send_otp(request: OTPRequest):
-    try:
-        response = requests.post(SWECHA_SEND_OTP_URL, json={"phone": request.phone})
-        return response.json()
-    except Exception as e:
-        return {"error": str(e)}
+# If logged in → show rest of the app
+if st.session_state.is_authenticated:
+    st.sidebar.title("📌 Navigation")
+    page = st.sidebar.radio("Go to:", ["🏠 Home", "💬 Chat with Assistant", "📖 Learn from Corpus"])
 
-@app.post("/verify-otp")
-def verify_otp(request: VerifyOTPRequest):
-    try:
-        response = requests.post(
-            SWECHA_VERIFY_OTP_URL,
-            json={"phone": request.phone, "otp": request.otp}
-        )
-        return response.json()
-    except Exception as e:
-        return {"error": str(e)}
+    if page == "🏠 Home":
+        st.header("🏠 Welcome Home!")
+        st.write("You are logged in with Swecha credentials.")
 
-@app.post("/resend-otp")
-def resend_otp(request: OTPRequest):
-    try:
-        response = requests.post(SWECHA_RESEND_OTP_URL, json={"phone": request.phone})
-        return response.json()
-    except Exception as e:
-        return {"error": str(e)}
+    elif page == "💬 Chat with Assistant":
+        st.header("💬 Chat with AI Assistant")
+        st.write("Here you can integrate chatbot functionality.")
 
-# ------------------------
-# English → Telugu Translator
-# ------------------------
-@app.post("/translate")
-def translate_text(request: TranslateRequest):
-    try:
-        response = requests.post(
-            TRANSLATE_URL,
-            headers=HEADERS,
-            json={"inputs": request.text}
-        )
-        return response.json()
-    except Exception as e:
-        return {"error": str(e)}
+    elif page == "📖 Learn from Corpus":
+        st.header("📖 Learn from Swecha Corpus")
+        text = st.text_area("Enter English text to translate into Telugu:")
+        if st.button("Translate"):
+            try:
+                response = requests.get(
+                    "https://libretranslate.de/translate",
+                    params={"q": text, "source": "en", "target": "te"},
+                    timeout=10
+                )
+                result = response.json()
+                st.success(result["translatedText"])
+            except Exception as e:
+                st.error(f"⚠️ Translation failed: {e}")
